@@ -297,6 +297,58 @@ test("the order unit is set before the number, and the number lands after", () =
   assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs");
 });
 
+test("changing the package does not carry the old package's number over", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "bx", countPerOrderUnit: 25 });
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 25);
+  // A case is not a box. 25 was boxes, and it does not become cases.
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs" });
+  assert.equal(storeOrderUnit(i, "Rio Bravo"), "cs");
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 0, "must be re-stated for the case");
+  assert.equal(convertsForStore(i, "Rio Bravo"), false);
+});
+
+test("re-picking the same package keeps its number", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs", countPerOrderUnit: 30 });
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "CS" });
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 30);
+});
+
+test("taking over the item's own package takes its number too", () => {
+  // Nothing has changed about the package — the store is only saying so
+  // explicitly — so there is nothing to ask for.
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Scott's", { orderUnit: "bg" });
+  assert.equal(hasStoreOrderUnit(i, "Scott's"), true);
+  assert.equal(storeCountPerOrderUnit(i, "Scott's"), 6, "the item's 6 per bag");
+  assert.equal(convertsForStore(i, "Scott's"), true);
+  assert.equal(orderUnitLabel(i, "Scott's"), "bg");
+});
+
+test("the item's number is not borrowed for a store counting differently", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Scott's", { unit: "lbs" });
+  i = setStoreUnits(i, "Scott's", { orderUnit: "bg" });
+  // 6 was six EACH to a bag. Scott's counts pounds, so it has to be re-stated.
+  assert.equal(storeCountPerOrderUnit(i, "Scott's"), 0);
+});
+
+// The bug Diego hit: pick cs, click out, and the field read "ea" because it
+// was showing what was in effect rather than what had been chosen. The
+// underlying value was right all along — this pins that down.
+test("a package with no size yet is still the store's chosen package", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs" });
+  assert.equal(storeOrderUnit(i, "Rio Bravo"), "cs", "the choice is stored");
+  assert.equal(hasStoreOrderUnit(i, "Rio Bravo"), true);
+  // ...and until it has a size, nothing can be ordered in it.
+  assert.equal(convertsForStore(i, "Rio Bravo"), false);
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "ea");
+  i = setStoreUnits(i, "Rio Bravo", { countPerOrderUnit: 30 });
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs");
+});
+
 test("a store owning both facts reads neither from the item", () => {
   let i = greenPeppers();
   i = setStoreUnits(i, "Rio Bravito", { unit: "lbs", orderUnit: "bx", countPerOrderUnit: 25 });

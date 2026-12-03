@@ -393,6 +393,7 @@ function ItemFieldsBody({item,isEd,startEdit,onField,onStoreField,onToggleStore,
                   const u=storeUnit(item,store);
                   const ou=storeOrderUnit(item,store);
                   const mine={background:"#ecfdf5",color:"#065f46",borderColor:"#a7f3d0"};
+                  const warn={background:"#fef3c7",color:"#92400e",borderColor:"#fde68a"};
                   // A conversion asked for but not yet numbered. The field
                   // below is showing "—" and this store is ordering in what
                   // it counts in until somebody fills it in.
@@ -418,16 +419,36 @@ function ItemFieldsBody({item,isEd,startEdit,onField,onStoreField,onToggleStore,
                         <div style={s.fl}>Orders in</div>
                         {isEd("orderUnit",store)
                           ? <EditCell value={ownOrder?(ou||u):"(same as item)"} options={["(same as item)",...units]} width={120}
-                              onSave={v=>onStoreField(store,"orderUnit",v==="(same as item)"?"":v)}/>
+                              onSave={v=>{
+                                const picked=v==="(same as item)"?"":v;
+                                onStoreField(store,"orderUnit",picked);
+                                // A package needs a size before anything can be
+                                // ordered in it, so ask for it now rather than
+                                // leaving a setting that looks done and isn't.
+                                // Asked of the result, not of what is on screen:
+                                // changing the package can clear a number that
+                                // was measured against the old one.
+                                const after=setStoreUnits(item,store,{orderUnit:picked});
+                                if(picked&&picked.toLowerCase()!==u.toLowerCase()
+                                   &&!storeCountPerOrderUnit(after,store)){
+                                  startEdit("countPerOrderUnit",store);
+                                }
+                              }}/>
                           : <span
-                              style={{...s.ef, ...(ownOrder?mine:{})}}
+                              // Shows what was CHOSEN, not what is currently in
+                              // effect. Those differ while the size is missing,
+                              // and showing the effect made a saved choice look
+                              // like it had not saved at all.
+                              style={{...s.ef, ...(ownOrder?(needsNum?warn:mine):{})}}
                               title={ownOrder
-                                ? `${store} buys this by the ${orderUnitLabel(item,store)}, whatever the other restaurants buy.`
+                                ? (needsNum
+                                    ? `${store} buys this by the ${ou}, but nothing can be ordered in ${ou} until you say how many ${u} are in one. Until then it orders in ${u}.`
+                                    : `${store} buys this by the ${ou}, whatever the other restaurants buy.`)
                                 : convertsForStore(item,store)
                                   ? `Follows the item (${ou}). Tap to give ${store} its own order unit.`
                                   : `Follows the item — ordered in what it is counted in (${u||"—"}). Tap to give ${store} its own order unit.`}
                               onClick={()=>startEdit("orderUnit",store)}>
-                              {ownOrder?orderUnitLabel(item,store):`${orderUnitLabel(item,store)||"—"} (item)`}
+                              {ownOrder?`${ou||u}${needsNum?" ⚠":""}`:`${orderUnitLabel(item,store)||"—"} (item)`}
                             </span>}
                       </div>
                       {/* How many fit in one. Only asked when this store buys
@@ -440,7 +461,7 @@ function ItemFieldsBody({item,isEd,startEdit,onField,onStoreField,onToggleStore,
                             ? <EditCell value={storeCountPerOrderUnit(item,store)||""} type="number" width={60}
                                 onSave={v=>onStoreField(store,"countPerOrderUnit",v)}/>
                             : <span
-                                style={{...s.ef, ...(needsNum?{background:"#fef3c7",color:"#92400e",borderColor:"#fde68a"}:mine)}}
+                                style={{...s.ef, ...(needsNum?warn:mine)}}
                                 title={needsNum
                                   ? `How many ${u} are in one ${ou}? Until this is filled in, ${store} orders in ${u}.`
                                   : `One ${ou} is ${storeCountPerOrderUnit(item,store)} ${u} for ${store}.`}

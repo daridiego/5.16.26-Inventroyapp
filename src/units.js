@@ -207,6 +207,7 @@ export function unitSummary(item, store) {
 export function setStoreUnits(item, store, patch = {}) {
   const info = { ...(item?.storeInfo?.[store] || {}) };
   const unitBefore = storeUnit(item, store);
+  const orderUnitBefore = clean(info.orderUnit);
 
   if (has(patch, "unit")) {
     const u = clean(patch.unit);
@@ -240,11 +241,22 @@ export function setStoreUnits(item, store, patch = {}) {
         // item's conversion -- but there is nothing to convert, so the
         // number goes.
         delete info.countPerOrderUnit;
-      } else if (!has(patch, "countPerOrderUnit")) {
-        // Keep whatever number was already there; if there is none the UI
-        // shows the field empty and asks for it.
-        const kept = parseFloat(info.countPerOrderUnit);
-        if (!(Number.isFinite(kept) && kept > 0)) delete info.countPerOrderUnit;
+      } else if (!has(patch, "countPerOrderUnit") && !same(ou, orderUnitBefore)) {
+        // A different package holds a different number of things, so the old
+        // one does not carry over to it: a box of 25 is not a case of 30.
+        // The field comes back empty and asks again.
+        //
+        // One exception, because it is not a different package: picking
+        // exactly what the item already buys, while counting in the item's
+        // unit. Then the item's own number is the right answer and there is
+        // nothing to ask.
+        const itemPer = parseFloat(item?.countPerOrderUnit);
+        if (same(ou, item?.orderUnit) && same(countUnit, item?.unit)
+            && Number.isFinite(itemPer) && itemPer > 0) {
+          info.countPerOrderUnit = itemPer;
+        } else {
+          delete info.countPerOrderUnit;
+        }
       }
     }
   }
