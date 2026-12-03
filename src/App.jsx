@@ -5,7 +5,8 @@ import { pickUpFromFor, pickUpOptions, pickUpSource, storePickUp, migrateItemPic
 import { shouldAdopt, setStorePresence, isStoreOn } from "./sync";
 import {
   needToOrder, orderUnitLabel, countUnitLabel, storeUnit, storeOrderUnit,
-  storeCountPerOrderUnit, convertsForStore, hasStoreUnits, setStoreUnits,
+  storeCountPerOrderUnit, convertsForStore, hasStoreUnits, hasStoreOrderUnit,
+  setStoreUnits,
 } from "./units";
 
 // ── DEFAULT REFERENCE LISTS (seeded from your spreadsheet) ───────────────────
@@ -148,10 +149,11 @@ function exportAll(items, counts, locationsByStore, categories, units, vendors){
       // This store's own units, written as stored for the same reason as the
       // pick-up below: a blank means "follows the item", and exporting the
       // inherited value would turn a fallback into a per-store record on the
-      // next import.
+      // next import. The counting unit and the order unit are separate
+      // answers, so each is written only when this store actually gave it.
       row[`${store} Unit`]=info&&hasStoreUnits(item,store)?storeUnit(item,store):"";
-      row[`${store} Order Unit`]=info&&hasStoreUnits(item,store)?storeOrderUnit(item,store):"";
-      row[`${store} Per Order Unit`]=info&&hasStoreUnits(item,store)?(storeCountPerOrderUnit(item,store)||""):"";
+      row[`${store} Order Unit`]=info&&hasStoreOrderUnit(item,store)?(storeOrderUnit(item,store)||storeUnit(item,store)):"";
+      row[`${store} Per Order Unit`]=info&&hasStoreOrderUnit(item,store)?(storeCountPerOrderUnit(item,store)||""):"";
       // Written as stored, not as derived: a blank is this store's real answer
       // ("I order it"), and exporting the inherited value instead would turn a
       // fallback into a record on the next import.
@@ -370,53 +372,82 @@ function ItemFieldsBody({item,isEd,startEdit,onField,onStoreField,onToggleStore,
                   <div style={s.fl}>Reorder At</div>
                   {isEd("reorder",store)?<EditCell value={info.reorder??""} type="number" width={60} onSave={v=>onStoreField(store,"reorder",v)}/>:<span style={s.ef} onClick={()=>startEdit("reorder",store)}>{info.reorder||"—"}</span>}
                 </div>
-                {/* Counts in — this restaurant's own unit. Blank follows the
-                    item, which is right for almost everything. Rio Bravo
-                    counts bell peppers in cases; Rio Bravito counts the same
-                    item in pounds and collects them from Bravo. Setting this
-                    changes only what this store counts and orders in; it does
-                    not touch the price, which is still what the case cost. */}
+                {/* Counts in / Orders in — this restaurant's own units.
+                    Two separate questions, asked separately.
+
+                    Counts in: blank follows the item, which is right for
+                    almost everything. Rio Bravo counts bell peppers in cases;
+                    Rio Bravito counts the same item in pounds and collects
+                    them from Bravo.
+
+                    Orders in: the package THIS restaurant buys. Rio Bravo
+                    takes a whole case of green peppers, Rio Bravito takes a
+                    bag of 6, and both of them count each — so this has to be
+                    settable without redefining the counting unit.
+
+                    Neither touches the price, which is still what the case
+                    cost whoever bought it. */}
                 {(()=>{
-                  const own=hasStoreUnits(item,store);
+                  const ownUnit=hasStoreUnits(item,store);
+                  const ownOrder=hasStoreOrderUnit(item,store);
                   const u=storeUnit(item,store);
+                  const ou=storeOrderUnit(item,store);
+                  const mine={background:"#ecfdf5",color:"#065f46",borderColor:"#a7f3d0"};
+                  // A conversion asked for but not yet numbered. The field
+                  // below is showing "—" and this store is ordering in what
+                  // it counts in until somebody fills it in.
+                  const needsNum=ownOrder&&!!ou&&ou.toLowerCase()!==u.toLowerCase()
+                    &&!storeCountPerOrderUnit(item,store);
                   return (
                     <>
                       <div style={s.fg}>
                         <div style={s.fl}>Counts in</div>
                         {isEd("unit",store)
-                          ? <EditCell value={own?u:""} options={["(same as item)",...units]} width={120}
+                          ? <EditCell value={ownUnit?u:"(same as item)"} options={["(same as item)",...units]} width={120}
                               onSave={v=>onStoreField(store,"unit",v==="(same as item)"?"":v)}/>
                           : <span
-                              style={{...s.ef, ...(own?{background:"#ecfdf5",color:"#065f46",borderColor:"#a7f3d0"}:{})}}
-                              title={own
+                              style={{...s.ef, ...(ownUnit?mine:{})}}
+                              title={ownUnit
                                 ? `${store} counts this in ${u}, whatever the other restaurants use.`
                                 : `Follows the item (${u||"—"}). Tap to give ${store} its own unit.`}
                               onClick={()=>startEdit("unit",store)}>
-                              {own?u:`${u||"—"} (item)`}
+                              {ownUnit?u:`${u||"—"} (item)`}
                             </span>}
                       </div>
-                      {/* Only worth asking once this store counts in its own
-                          unit. Until then the item's conversion applies and
-                          editing it here would be editing the item. */}
-                      {own&&(
-                        <>
-                          <div style={s.fg}>
-                            <div style={s.fl}>Orders in</div>
-                            {isEd("orderUnit",store)
-                              ? <EditCell value={storeOrderUnit(item,store)||"(same as unit)"} options={["(same as unit)",...units]} width={120}
-                                  onSave={v=>onStoreField(store,"orderUnit",v==="(same as unit)"?"":v)}/>
-                              : <span style={s.ef} onClick={()=>startEdit("orderUnit",store)}>{storeOrderUnit(item,store)||"(same)"}</span>}
-                          </div>
-                          {!!storeOrderUnit(item,store)&&(
-                            <div style={s.fg}>
-                              <div style={s.fl}>{u} per {storeOrderUnit(item,store)}</div>
-                              {isEd("countPerOrderUnit",store)
-                                ? <EditCell value={storeCountPerOrderUnit(item,store)||""} type="number" width={60}
-                                    onSave={v=>onStoreField(store,"countPerOrderUnit",v)}/>
-                                : <span style={s.ef} onClick={()=>startEdit("countPerOrderUnit",store)}>{storeCountPerOrderUnit(item,store)||"—"}</span>}
-                            </div>
-                          )}
-                        </>
+                      <div style={s.fg}>
+                        <div style={s.fl}>Orders in</div>
+                        {isEd("orderUnit",store)
+                          ? <EditCell value={ownOrder?(ou||u):"(same as item)"} options={["(same as item)",...units]} width={120}
+                              onSave={v=>onStoreField(store,"orderUnit",v==="(same as item)"?"":v)}/>
+                          : <span
+                              style={{...s.ef, ...(ownOrder?mine:{})}}
+                              title={ownOrder
+                                ? `${store} buys this by the ${orderUnitLabel(item,store)}, whatever the other restaurants buy.`
+                                : convertsForStore(item,store)
+                                  ? `Follows the item (${ou}). Tap to give ${store} its own order unit.`
+                                  : `Follows the item — ordered in what it is counted in (${u||"—"}). Tap to give ${store} its own order unit.`}
+                              onClick={()=>startEdit("orderUnit",store)}>
+                              {ownOrder?orderUnitLabel(item,store):`${orderUnitLabel(item,store)||"—"} (item)`}
+                            </span>}
+                      </div>
+                      {/* How many fit in one. Only asked when this store buys
+                          a package of its own that isn't what it counts in —
+                          the item's own number is edited on the item, above. */}
+                      {ownOrder&&!!ou&&ou.toLowerCase()!==u.toLowerCase()&&(
+                        <div style={s.fg}>
+                          <div style={s.fl}>{u} per {ou}</div>
+                          {isEd("countPerOrderUnit",store)
+                            ? <EditCell value={storeCountPerOrderUnit(item,store)||""} type="number" width={60}
+                                onSave={v=>onStoreField(store,"countPerOrderUnit",v)}/>
+                            : <span
+                                style={{...s.ef, ...(needsNum?{background:"#fef3c7",color:"#92400e",borderColor:"#fde68a"}:mine)}}
+                                title={needsNum
+                                  ? `How many ${u} are in one ${ou}? Until this is filled in, ${store} orders in ${u}.`
+                                  : `One ${ou} is ${storeCountPerOrderUnit(item,store)} ${u} for ${store}.`}
+                                onClick={()=>startEdit("countPerOrderUnit",store)}>
+                                {storeCountPerOrderUnit(item,store)||"—"}
+                              </span>}
+                        </div>
                       )}
                     </>
                   );
@@ -699,16 +730,14 @@ export default function App(){
     if (value===null) { setEditingCell(null); return; }
     commitChange(base => {
       const item = base.items.find(i=>i.id===id); if(!item) return base;
-      // The three unit fields are one fact and are written together, so a
-      // store can never hold a counting unit with another unit's conversion
-      // bolted to it. setStoreUnits also removes the keys when the unit is
-      // cleared, which is how a store is handed back to the item's units.
+      // The unit fields go through setStoreUnits, which knows which of them
+      // belong together: the order unit and its conversion are written and
+      // erased as a pair, a blank hands that fact back to the item rather
+      // than storing an empty one, and a changed counting unit drops a
+      // number that was measured against the old one. Only the edited field
+      // is passed — everything else is left exactly as it was.
       if (field==="unit"||field==="orderUnit"||field==="countPerOrderUnit") {
-        const next = setStoreUnits(item, store, {
-          unit:              field==="unit"              ? value : storeUnit(item, store),
-          orderUnit:         field==="orderUnit"         ? value : storeOrderUnit(item, store),
-          countPerOrderUnit: field==="countPerOrderUnit" ? value : storeCountPerOrderUnit(item, store),
-        });
+        const next = setStoreUnits(item, store, {[field]: value});
         return {...base, items: base.items.map(i=>i.id===id?next:i)};
       }
       const cur = item.storeInfo?.[store] || {};
@@ -922,10 +951,22 @@ export default function App(){
             // "follows the item", so the keys stay off rather than being
             // written as empty — which is what every other reader takes to
             // mean "this store has its own unit, and it is nothing".
+            //
+            // The two are read independently, because they are set
+            // independently: a store can name its package without naming a
+            // counting unit, which is the common case.
             if(header.has(`${store} Unit`) && str(`${store} Unit`)){
               storeInfo[store].unit=str(`${store} Unit`);
-              const ou=str(`${store} Order Unit`), per=num(`${store} Per Order Unit`);
-              if(ou && per>0){ storeInfo[store].orderUnit=ou; storeInfo[store].countPerOrderUnit=per; }
+            }
+            if(header.has(`${store} Order Unit`) && str(`${store} Order Unit`)){
+              storeInfo[store].orderUnit=str(`${store} Order Unit`);
+              // The number only comes along when it has a package to measure
+              // and that package isn't what the store counts in.
+              const cu=storeInfo[store].unit ?? str("Unit") ?? "";
+              const per=num(`${store} Per Order Unit`);
+              if(per>0 && storeInfo[store].orderUnit.toLowerCase()!==String(cu).toLowerCase()){
+                storeInfo[store].countPerOrderUnit=per;
+              }
             }
           });
           newItems.push({
@@ -1101,7 +1142,17 @@ export default function App(){
                     <span style={s.mTxt}>Par: <b>{info.par||"—"} {cLabel}</b></span>
                     <span style={s.mTxt}>Reorder at: <b>{info.reorder||"—"}</b></span>
                     {convertsForStore(item,selectedStore)&&<span style={s.mTxt}>Orders by: <b>{storeCountPerOrderUnit(item,selectedStore)} {cLabel} = 1 {oLabel}</b></span>}
-                    {hasStoreUnits(item,selectedStore)&&<span style={s.mTxt} title={`${selectedStore} counts this in its own unit. Other restaurants use the item's.`}>📏 {selectedStore} unit</span>}
+                    {/* One chip either way — what matters on a count sheet is
+                        that this line is this restaurant's, not which of the
+                        two facts was the one somebody set. */}
+                    {(hasStoreUnits(item,selectedStore)||hasStoreOrderUnit(item,selectedStore))&&(
+                      <span style={s.mTxt} title={[
+                        hasStoreUnits(item,selectedStore)&&`${selectedStore} counts this in ${cLabel}`,
+                        hasStoreOrderUnit(item,selectedStore)&&`${selectedStore} orders this by the ${oLabel}`,
+                      ].filter(Boolean).join(" · ")+". Other restaurants use the item's."}>
+                        📏 {selectedStore} unit
+                      </span>
+                    )}
                     {item.notes&&<span style={s.noteTxt}>📝 {item.notes}</span>}
                   </div>
                   <div style={s.qtyLbl}>📥 QTY ON HAND ({cLabel}):</div>

@@ -1,65 +1,102 @@
-// "We both keep bell peppers, but we don't count them the same way."
+// "We both keep bell peppers, but we don't buy them the same way."
 //
-// Rio Bravo buys bell peppers by the case and counts cases. Rio Bravito goes
-// through a handful, collects them from Rio Bravo, and counts pounds. One
-// `unit` on the item cannot say both: set it to "case" and Bravito's sheet
-// asks for a number of cases it will never buy; set it to "lbs" and Bravo
-// counts a walk-in full of cases one pound at a time.
+// Rio Bravo buys bell peppers by the case. Rio Bravito goes through a
+// handful and collects them from Rio Bravo a bag at a time. Both count the
+// same thing -- peppers, each -- but the order each one writes down is a
+// different size: "1 cs" at Bravo, "1 bg" at Bravito. One `orderUnit` on the
+// item cannot say both, and whichever one it says, the other restaurant's
+// order guide asks for a quantity nobody buys.
 //
-// So the counting unit is a per-store fact, exactly like par, reorder, shelf
-// location and pickUpFrom already are. It lives in `storeInfo[store]`, beside
-// them.
+// Sometimes the counting unit differs too: Bravo counts cases in the walk-in
+// while Bravito counts loose pounds. So both facts are per-store, and they
+// live in `storeInfo[store]` beside par, reorder, shelf location and
+// pickUpFrom, which are per-store for the same reason.
 //
 // ── What this does NOT change ───────────────────────────────────────────
 //
 // Nothing about cost. The peppers cost whatever Restaurant Depot charged
-// Rio Bravo for the case. Bravito counting them in pounds does not create a
+// Rio Bravo for the case. Bravito ordering them by the bag does not create a
 // second price, and this module never touches one. (Splitting a case cost
 // between restaurants is a separate question and deliberately not answered
 // here.)
 //
 // Nothing about ordering across restaurants either. Bravito's count produces
 // Bravito's own number in Bravito's own unit, and `pickUpFrom` turns that
-// into "Pick up — Rio Bravo: 5 lbs" on its sheet. It is not added to what
-// Rio Bravo orders; Bravo orders to Bravo's par. Those two stay separate on
+// into "Pick up — Rio Bravo: 5 bg" on its sheet. It is not added to what Rio
+// Bravo orders; Bravo orders to Bravo's par. Those two stay separate on
 // purpose.
 //
-// ── The triple travels together ─────────────────────────────────────────
+// ── Two facts, set separately, guarded together ─────────────────────────
 //
 // Three fields describe how a store handles an item:
 //
-//   unit               what one counts        "lbs"
-//   orderUnit          what one buys          "case"   ("" = same as unit)
-//   countPerOrderUnit  how many fit in it     25
+//   unit               what one counts        "ea"
+//   orderUnit          what one buys          "bg"   ("" = same as unit)
+//   countPerOrderUnit  how many fit in it     6
 //
-// They are meaningless apart. "25 per order unit" is only true while the
-// counting unit is pounds; read it next to a counting unit of "each" and the
-// order guide quietly asks for a 25th of what is needed.
+// They are two facts, not three, and each can be set on its own:
 //
-// So the rule is: **a store that sets its own counting unit owns all three.**
-// If `storeInfo[store]` carries a `unit` key, the order unit and the
-// conversion are read from `storeInfo[store]` too -- absent meaning "no
-// conversion, order in the same unit I count in". A store with no `unit` key
-// inherits all three from the item, together. The halves are never mixed.
+//   the counting unit   `unit`
+//   the conversion      `orderUnit` + `countPerOrderUnit`, always together
+//
+// The conversion is a pair because its halves are meaningless apart: an
+// order unit with no number behind it cannot be converted to, and "6 per
+// order unit" with nothing named has nothing to label. Setting one sets both.
+//
+// But the counting unit is a separate question, and the common case is a
+// store that counts exactly what everyone else counts and simply buys it in
+// a different package. Rio Bravo and Rio Bravito both count peppers each;
+// only the package differs. Making a store override its counting unit just
+// to name its order unit would mean typing "ea" twice to say nothing.
+//
+// ── The one thing that cannot be mixed ──────────────────────────────────
+//
+// `countPerOrderUnit` is denominated in the counting unit. "6 per bag" is
+// only true while the counting unit is each; read it beside a counting unit
+// of pounds and the order guide quietly asks for a sixth of what is needed.
+//
+// So a store inherits the item's conversion only while it counts in the
+// item's unit. A store that counts in its own different unit and names no
+// conversion of its own has none -- it orders in what it counts in. That is
+// the safe answer, and it is visible on the sheet rather than silently wrong.
+//
+//   `unit` absent, `orderUnit` absent  -> item's unit, item's conversion
+//   `unit` set, `orderUnit` absent     -> own unit; item's conversion only
+//                                         if the units agree, else none
+//   `orderUnit` present (any value)    -> own conversion, whatever the
+//                                         counting unit is
+//
+// A present `orderUnit` equal to the counting unit is a real answer, not a
+// blank one: "I order this in what I count in", which is how a store opts
+// out of an item-level conversion it does not want.
 //
 // ── Why there is no migration ───────────────────────────────────────────
 //
 // `pickUpFrom` had to be migrated, because the old single value was
 // ambiguous: nobody could say which restaurant it had been describing.
-// A unit is not ambiguous. `item.unit` is what every restaurant counts in
-// today, and it stays the right answer for every restaurant until somebody
-// decides otherwise. An absent key means "same as the item", which is both
-// true and what the order guides already print.
+// A unit is not ambiguous. `item.unit` and `item.orderUnit` are what every
+// restaurant uses today, and they stay the right answer for every restaurant
+// until somebody decides otherwise. An absent key means "same as the item",
+// which is both true and what the order guides already print.
 //
 // That matters: this change prints exactly the same sheets on the day it
 // ships. Nothing moves until a per-store unit is set by hand.
 
 const clean = (v) => String(v ?? "").trim();
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+const same = (a, b) => clean(a).toLowerCase() === clean(b).toLowerCase();
 
-// Does this store keep its own units, or does it follow the item?
+// Does this store count in its own unit, or does it follow the item?
 export function hasStoreUnits(item, store) {
   return has(item?.storeInfo?.[store], "unit");
+}
+
+// Does this store buy in its own package, or does it follow the item?
+// Key presence is the answer, not the value: a store that orders in what it
+// counts in says so with an `orderUnit` equal to its `unit`, and that is an
+// answer, not a blank.
+export function hasStoreOrderUnit(item, store) {
+  return has(item?.storeInfo?.[store], "orderUnit");
 }
 
 // Where this store's units come from, which the UI draws differently:
@@ -69,30 +106,51 @@ export function unitSource(item, store) {
   return hasStoreUnits(item, store) ? "set" : "inherited";
 }
 
+export function orderUnitSource(item, store) {
+  return hasStoreOrderUnit(item, store) ? "set" : "inherited";
+}
+
 // What this store counts in.
 export function storeUnit(item, store) {
   if (hasStoreUnits(item, store)) return clean(item.storeInfo[store].unit);
   return clean(item?.unit);
 }
 
+// Where this store's conversion is read from, or null when it has none.
+//
+// The store's own when it named one. Otherwise the item's -- but only while
+// this store still counts in the item's unit, because the item's number is
+// denominated in the item's unit and converting with it anywhere else is the
+// one genuinely wrong answer this module can give.
+function conversionSource(item, store) {
+  if (hasStoreOrderUnit(item, store)) return item.storeInfo[store];
+  if (same(storeUnit(item, store), item?.unit)) return item;
+  return null;
+}
+
 // What this store buys in. "" means it buys in whatever it counts in.
-// Read from the same place as the counting unit, never across the two.
 export function storeOrderUnit(item, store) {
-  const src = hasStoreUnits(item, store) ? item.storeInfo[store] : item;
-  return clean(src?.orderUnit);
+  return clean(conversionSource(item, store)?.orderUnit);
 }
 
 // How many counting units make one order unit. 0 means no conversion.
 export function storeCountPerOrderUnit(item, store) {
-  const src = hasStoreUnits(item, store) ? item.storeInfo[store] : item;
-  const n = parseFloat(src?.countPerOrderUnit);
+  const n = parseFloat(conversionSource(item, store)?.countPerOrderUnit);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-// True when this store buys in something other than what it counts in, and
-// the conversion is usable. Both halves are required: an order unit with no
-// number behind it cannot be converted to, and a number with no unit named
-// has nothing to label.
+// True when this store's order quantity has to be converted from its count.
+// Both halves are required: an order unit with no number behind it cannot be
+// converted to, and a number with no unit named has nothing to label.
+//
+// The two unit names are deliberately NOT compared here. Some items are
+// stored with an order unit that repeats the counting unit and a real number
+// beside it -- "cs, cs, 2" -- which reads as a double case somebody did not
+// bother to name. Reading that as "no conversion" would quietly double eight
+// live order quantities, so the number is taken at its word. A store that
+// means "I order in what I count in" says so by naming its counting unit as
+// its order unit, and setStoreUnits stores no number for it, so it lands here
+// with nothing to convert by and comes out false on the number alone.
 export function convertsForStore(item, store) {
   return !!(storeOrderUnit(item, store) && storeCountPerOrderUnit(item, store));
 }
@@ -102,7 +160,8 @@ export function countUnitLabel(item, store) {
   return storeUnit(item, store);
 }
 
-// The label on an ordered number.
+// The label on an ordered number. This is the one the order guide, the
+// purchase order and Quick Order print beside the quantity.
 export function orderUnitLabel(item, store) {
   return convertsForStore(item, store) ? storeOrderUnit(item, store) : storeUnit(item, store);
 }
@@ -117,12 +176,13 @@ export function needToOrder(par, reorder, count, item, store) {
   if (Number.isNaN(n) || count === "" || count === undefined || count === null) return 0;
   const shortage = Math.max(0, (parseFloat(par) || 0) - n);
   if (!shortage) return 0;
-  const per = storeCountPerOrderUnit(item, store);
-  if (per && storeOrderUnit(item, store)) return Math.ceil(shortage / per);
+  if (convertsForStore(item, store)) {
+    return Math.ceil(shortage / storeCountPerOrderUnit(item, store));
+  }
   return shortage;
 }
 
-// One line of plain English for the card: "Counts lbs · orders case (25 lbs)".
+// One line of plain English for the card: "Counts ea · orders bg (6 ea)".
 // Returns "" when there is nothing worth saying, so the caller can skip it.
 export function unitSummary(item, store) {
   const c = countUnitLabel(item, store);
@@ -131,29 +191,79 @@ export function unitSummary(item, store) {
   return `Counts ${c} · orders ${storeOrderUnit(item, store)} (${storeCountPerOrderUnit(item, store)} ${c})`;
 }
 
-// Setting a store's units writes all three keys at once, so a store can never
-// end up holding half a triple. Pass unit "" to hand the store back to the
-// item's units: the keys are removed rather than blanked, because an absent
-// key is what "follows the item" means everywhere else in here.
-export function setStoreUnits(item, store, { unit, orderUnit, countPerOrderUnit } = {}) {
+// Apply a change to one store's units. Only the keys present in `patch` are
+// touched, because the UI edits one field at a time and the others must
+// survive untouched.
+//
+//   unit: ""              hand the counting unit back to the item
+//   unit: "lbs"           this store counts in pounds
+//   orderUnit: ""         hand the conversion back to the item
+//   orderUnit: "bg"       this store buys bags, whatever the item buys
+//   countPerOrderUnit: 6  six of what this store counts fit in one
+//
+// Keys are removed rather than blanked, because an absent key is what
+// "follows the item" means everywhere else in here. The conversion pair is
+// written and erased together, so a store can never hold half of one.
+export function setStoreUnits(item, store, patch = {}) {
   const info = { ...(item?.storeInfo?.[store] || {}) };
-  if (!clean(unit)) {
-    delete info.unit;
-    delete info.orderUnit;
-    delete info.countPerOrderUnit;
-  } else {
-    info.unit = clean(unit);
-    const ou = clean(orderUnit);
-    const per = parseFloat(countPerOrderUnit);
-    // An order unit the same as the counting unit is not a conversion.
-    if (ou && ou.toLowerCase() !== clean(unit).toLowerCase() && Number.isFinite(per) && per > 0) {
+  const unitBefore = storeUnit(item, store);
+
+  if (has(patch, "unit")) {
+    const u = clean(patch.unit);
+    if (u) info.unit = u;
+    else delete info.unit;
+
+    // Changing what this store counts in re-denominates its conversion.
+    // "6 per bag" was six of the old unit; beside the new one it is a number
+    // measuring something nobody said. The package is still the package, so
+    // the order unit stays and only the number goes -- the field comes back
+    // empty and asks again, and until it is answered the store orders in what
+    // it counts in. Visibly unanswered beats quietly wrong.
+    const unitAfter = clean(has(info, "unit") ? info.unit : item?.unit);
+    if (!same(unitBefore, unitAfter)) delete info.countPerOrderUnit;
+  }
+
+  // The counting unit this store ends up with, which the conversion below is
+  // measured against. Read from the patched copy, not the original item.
+  const countUnit = clean(has(info, "unit") ? info.unit : item?.unit);
+
+  if (has(patch, "orderUnit")) {
+    const ou = clean(patch.orderUnit);
+    if (!ou) {
+      // Back to the item's answer.
+      delete info.orderUnit;
+      delete info.countPerOrderUnit;
+    } else {
       info.orderUnit = ou;
+      if (same(ou, countUnit)) {
+        // "I order in what I count in." A real answer, and it blocks the
+        // item's conversion -- but there is nothing to convert, so the
+        // number goes.
+        delete info.countPerOrderUnit;
+      } else if (!has(patch, "countPerOrderUnit")) {
+        // Keep whatever number was already there; if there is none the UI
+        // shows the field empty and asks for it.
+        const kept = parseFloat(info.countPerOrderUnit);
+        if (!(Number.isFinite(kept) && kept > 0)) delete info.countPerOrderUnit;
+      }
+    }
+  }
+
+  if (has(patch, "countPerOrderUnit")) {
+    const per = parseFloat(patch.countPerOrderUnit);
+    const ou = clean(info.orderUnit);
+    // A number is only storable beside an order unit this store owns that
+    // differs from what it counts in. Anywhere else it would be a number
+    // measuring nothing.
+    if (ou && !same(ou, countUnit) && Number.isFinite(per) && per > 0) {
       info.countPerOrderUnit = per;
     } else {
-      delete info.orderUnit;
       delete info.countPerOrderUnit;
     }
   }
+
+  // A store that counts in its own unit, names its own order unit, and needs
+  // no number for it still holds a usable pair. Nothing left to tidy.
   return { ...item, storeInfo: { ...(item?.storeInfo || {}), [store]: info } };
 }
 

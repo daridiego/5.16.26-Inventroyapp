@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  hasStoreUnits, unitSource, storeUnit, storeOrderUnit, storeCountPerOrderUnit,
+  hasStoreUnits, hasStoreOrderUnit, unitSource, orderUnitSource, storeUnit,
+  storeOrderUnit, storeCountPerOrderUnit,
   convertsForStore, countUnitLabel, orderUnitLabel, needToOrder, unitSummary,
   setStoreUnits, unitOptions,
 } from "../src/units.js";
@@ -180,4 +181,125 @@ test("a missing store reads as the item, not as a crash", () => {
   const i = napkins();
   assert.equal(storeUnit(i, "Nowhere"), "each");
   assert.equal(needToOrder(6000, 0, 100, i, "Nowhere"), 2);
+});
+
+// ── The order unit on its own ───────────────────────────────────────────
+//
+// The green bell peppers as they actually are: every restaurant counts them
+// each, the item says a bag of 6, and Rio Bravo buys a whole case. Nobody
+// should have to redefine Rio Bravo's counting unit to say that.
+const greenPeppers = () => ({
+  id: 3,
+  name: "Green Bell Peppers",
+  unit: "ea",
+  orderUnit: "bg",
+  countPerOrderUnit: 6,
+  storeInfo: {
+    "Rio Bravo":   { par: 2, reorder: 1 },
+    "Rio Bravito": { par: 12, reorder: 6, pickUpFrom: "Rio Bravo" },
+    "Scott's":     { par: 6, reorder: 3 },
+  },
+});
+
+test("a store can take its own order unit without touching its counting unit", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs", countPerOrderUnit: 30 });
+
+  assert.equal(hasStoreUnits(i, "Rio Bravo"), false, "counting unit untouched");
+  assert.equal(unitSource(i, "Rio Bravo"), "inherited");
+  assert.equal(hasStoreOrderUnit(i, "Rio Bravo"), true);
+  assert.equal(orderUnitSource(i, "Rio Bravo"), "set");
+
+  assert.equal(countUnitLabel(i, "Rio Bravo"), "ea", "still counts each");
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs", "orders cases");
+  // The whole ask: the same item, two sheets, two packages.
+  assert.equal(orderUnitLabel(i, "Rio Bravito"), "bg");
+  assert.equal(orderUnitLabel(i, "Scott's"), "bg");
+});
+
+test("each store's shortage converts by its own package", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs", countPerOrderUnit: 30 });
+  // Bravo: par 60 ea, counted 5 -> 55 short, 30 to a case -> 2 cases.
+  assert.equal(needToOrder(60, 30, 5, i, "Rio Bravo"), 2);
+  // Bravito: par 12 ea, counted 0 -> 12 short, 6 to a bag -> 2 bags.
+  assert.equal(needToOrder(12, 6, 0, i, "Rio Bravito"), 2);
+});
+
+test("a store can opt out of the item's package by naming its counting unit", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravito", { orderUnit: "ea" });
+  assert.equal(hasStoreOrderUnit(i, "Rio Bravito"), true, "a real answer, not a blank");
+  assert.equal(convertsForStore(i, "Rio Bravito"), false);
+  assert.equal(orderUnitLabel(i, "Rio Bravito"), "ea", "loose peppers, not bags");
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravito"), 0, "no number to carry");
+  // 12 short, ordered loose.
+  assert.equal(needToOrder(12, 6, 0, i, "Rio Bravito"), 12);
+  // And the other restaurants are untouched.
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "bg");
+});
+
+test("clearing the order unit hands the package back to the item", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs", countPerOrderUnit: 30 });
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "" });
+  assert.equal(hasStoreOrderUnit(i, "Rio Bravo"), false);
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "bg");
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 6);
+  assert.equal(i.storeInfo["Rio Bravo"].par, 2, "par survives");
+});
+
+test("an owned order unit survives a store counting in its own unit", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs", countPerOrderUnit: 30 });
+  i = setStoreUnits(i, "Rio Bravo", { unit: "lbs" });
+  assert.equal(storeUnit(i, "Rio Bravo"), "lbs");
+  assert.equal(storeOrderUnit(i, "Rio Bravo"), "cs", "still buys cases");
+  // 30 was thirty each. It is not thirty pounds, so it is gone, not reused.
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 0);
+  assert.equal(convertsForStore(i, "Rio Bravo"), false);
+  assert.equal(needToOrder(40, 20, 10, i, "Rio Bravo"), 30, "counts until it is re-stated");
+});
+
+test("changing the counting unit back and forth does not resurrect the number", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs", countPerOrderUnit: 30 });
+  i = setStoreUnits(i, "Rio Bravo", { unit: "lbs" });
+  i = setStoreUnits(i, "Rio Bravo", { unit: "" });
+  assert.equal(storeUnit(i, "Rio Bravo"), "ea");
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 0, "must be re-stated by hand");
+});
+
+test("re-stating the same counting unit leaves the conversion alone", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs", countPerOrderUnit: 30 });
+  i = setStoreUnits(i, "Rio Bravo", { unit: "ea" });
+  assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 30);
+  assert.equal(convertsForStore(i, "Rio Bravo"), true);
+});
+
+test("a number cannot be stored against an order unit the store does not own", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Scott's", { countPerOrderUnit: 99 });
+  assert.equal(storeCountPerOrderUnit(i, "Scott's"), 6, "still the item's conversion");
+  assert.ok(!("countPerOrderUnit" in i.storeInfo["Scott's"]));
+});
+
+test("the order unit is set before the number, and the number lands after", () => {
+  // How the UI actually does it: pick the package, then type how many fit.
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs" });
+  assert.equal(storeOrderUnit(i, "Rio Bravo"), "cs");
+  assert.equal(convertsForStore(i, "Rio Bravo"), false, "unusable until the number is given");
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "ea", "so it orders in what it counts in");
+  i = setStoreUnits(i, "Rio Bravo", { countPerOrderUnit: 30 });
+  assert.equal(convertsForStore(i, "Rio Bravo"), true);
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs");
+});
+
+test("a store owning both facts reads neither from the item", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravito", { unit: "lbs", orderUnit: "bx", countPerOrderUnit: 25 });
+  assert.equal(unitSummary(i, "Rio Bravito"), "Counts lbs · orders bx (25 lbs)");
+  assert.equal(unitSummary(i, "Scott's"), "Counts ea · orders bg (6 ea)");
 });
