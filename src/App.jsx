@@ -4,7 +4,7 @@ import { loadInventoryData, saveInventoryData, loadSupplierNames } from "./stora
 import { pickUpFromFor, pickUpOptions, pickUpSource, storePickUp, migrateItemPickUp } from "./pickUp";
 import { shouldAdopt, setStorePresence, isStoreOn } from "./sync";
 import {
-  needToOrder, orderUnitLabel, countUnitLabel, storeUnit, storeOrderUnit,
+  needToOrder, needToOrderUnit, orderUnitLabel, countUnitLabel, storeUnit, storeOrderUnit,
   storeCountPerOrderUnit, convertsForStore, hasStoreUnits, hasStoreOrderUnit,
   setStoreUnits,
 } from "./units";
@@ -1068,14 +1068,18 @@ export default function App(){
     .map(i=>{
       const info=i.storeInfo[selectedStore];
       const count=counts[i.id][selectedStore];
-      // orderUnitLabel is resolved here, while the store is still known. The
+      // needToOrderUnit, not orderUnitLabel: toOrder just above is a computed
+      // quantity, so it has to be labelled in the unit it is actually in. A
+      // store that buys cases but has not said how many fit in one gets a
+      // number in counting units, and this says so rather than calling it
+      // cases. Resolved here, while the store is still known. The
       // purchase order and its copy text are built from these rows after the
       // store has gone out of scope, and a unit read without a store would
       // silently fall back to the item's -- which is the whole bug this
       // change exists to fix.
       return {...i,...info,count,
         toOrder:needToOrder(info.par,info.reorder,count,i,selectedStore),
-        orderUnitLabel:orderUnitLabel(i,selectedStore)};
+        orderUnitLabel:needToOrderUnit(i,selectedStore)};
     })
     .filter(i=>parseFloat(i.count) <= parseFloat(i.reorder||0))
     .sort((a,b)=>a.storeOrder-b.storeOrder) : [];
@@ -1153,6 +1157,8 @@ export default function App(){
               const val=counts[item.id]?.[selectedStore]??"";
               const st=statusOf(val,info.par,info.reorder);
               const cLabel=countUnitLabel(item,selectedStore), oLabel=orderUnitLabel(item,selectedStore);
+              // What a computed shortage is in, which is not always the package.
+              const nLabel=needToOrderUnit(item,selectedStore);
               const code=locCode(selectedStore,info.location);
               return(
                 <div key={item.id} style={{...s.card,borderLeft:`4px solid ${SC[st]}`,opacity:item.active==="No"?0.55:1}}>
@@ -1184,7 +1190,7 @@ export default function App(){
                     <span style={s.uLbl}>{cLabel}</span>
                   </div>
                   {val===""&&<div style={s.uncounted}>👆 Tap box above to enter how many you have</div>}
-                  {val!==""&&parseFloat(val)<=(info.reorder||0)&&<div style={s.alertB}>⚠️ Below reorder point — need to order {needToOrder(info.par,info.reorder,val,item,selectedStore)} {oLabel}</div>}
+                  {val!==""&&parseFloat(val)<=(info.reorder||0)&&<div style={s.alertB}>⚠️ Below reorder point — need to order {needToOrder(info.par,info.reorder,val,item,selectedStore)} {nLabel}</div>}
                 </div>
               );
             })}

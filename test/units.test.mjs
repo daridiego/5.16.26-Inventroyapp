@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   hasStoreUnits, hasStoreOrderUnit, unitSource, orderUnitSource, storeUnit,
   storeOrderUnit, storeCountPerOrderUnit,
-  convertsForStore, countUnitLabel, orderUnitLabel, needToOrder, unitSummary,
+  convertsForStore, countUnitLabel, orderUnitLabel, needToOrder, needToOrderUnit,
+  unitSummary,
   setStoreUnits, unitOptions,
 } from "../src/units.js";
 
@@ -118,15 +119,19 @@ test("a blank count is not a zero count", () => {
 test("an order unit with no number behind it is not a conversion", () => {
   const i = { unit: "lbs", orderUnit: "case", countPerOrderUnit: 0, storeInfo: { A: {} } };
   assert.equal(convertsForStore(i, "A"), false);
-  assert.equal(orderUnitLabel(i, "A"), "lbs");
+  // Still the package it is bought in -- that much was said.
+  assert.equal(orderUnitLabel(i, "A"), "case");
+  // But a computed shortage is in pounds, and is labelled in pounds.
   assert.equal(needToOrder(10, 0, 4, i, "A"), 6, "falls back to counting units");
+  assert.equal(needToOrderUnit(i, "A"), "lbs");
 });
 
 test("a number with no order unit named is not a conversion either", () => {
   const i = { unit: "lbs", orderUnit: "", countPerOrderUnit: 25, storeInfo: { A: {} } };
   assert.equal(convertsForStore(i, "A"), false);
-  assert.equal(orderUnitLabel(i, "A"), "lbs");
+  assert.equal(orderUnitLabel(i, "A"), "lbs", "no package was ever named");
   assert.equal(needToOrder(10, 0, 4, i, "A"), 6);
+  assert.equal(needToOrderUnit(i, "A"), "lbs");
 });
 
 test("setting units writes all three keys together", () => {
@@ -152,7 +157,9 @@ test("an order unit equal to the counting unit is not stored as a conversion", (
   let i = napkins();
   i = setStoreUnits(i, "Scott's", { unit: "case", orderUnit: "Case", countPerOrderUnit: 1 });
   assert.equal(convertsForStore(i, "Scott's"), false);
-  assert.equal(orderUnitLabel(i, "Scott's"), "case");
+  assert.equal(storeCountPerOrderUnit(i, "Scott's"), 0, "no number stored for it");
+  // Nothing is converted, so a computed shortage stays in what is counted.
+  assert.equal(needToOrderUnit(i, "Scott's"), "case");
 });
 
 test("setting units does not touch the other store", () => {
@@ -258,6 +265,8 @@ test("an owned order unit survives a store counting in its own unit", () => {
   // 30 was thirty each. It is not thirty pounds, so it is gone, not reused.
   assert.equal(storeCountPerOrderUnit(i, "Rio Bravo"), 0);
   assert.equal(convertsForStore(i, "Rio Bravo"), false);
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs", "still buys cases, on the tag too");
+  assert.equal(needToOrderUnit(i, "Rio Bravo"), "lbs", "but the shortage is still in lbs");
   assert.equal(needToOrder(40, 20, 10, i, "Rio Bravo"), 30, "counts until it is re-stated");
 });
 
@@ -290,11 +299,12 @@ test("the order unit is set before the number, and the number lands after", () =
   let i = greenPeppers();
   i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs" });
   assert.equal(storeOrderUnit(i, "Rio Bravo"), "cs");
-  assert.equal(convertsForStore(i, "Rio Bravo"), false, "unusable until the number is given");
-  assert.equal(orderUnitLabel(i, "Rio Bravo"), "ea", "so it orders in what it counts in");
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs", "Quick Order says cs right away");
+  assert.equal(convertsForStore(i, "Rio Bravo"), false, "but nothing can be converted yet");
+  assert.equal(needToOrderUnit(i, "Rio Bravo"), "ea", "so a computed shortage stays in ea");
   i = setStoreUnits(i, "Rio Bravo", { countPerOrderUnit: 30 });
   assert.equal(convertsForStore(i, "Rio Bravo"), true);
-  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs");
+  assert.equal(needToOrderUnit(i, "Rio Bravo"), "cs");
 });
 
 test("changing the package does not carry the old package's number over", () => {
@@ -342,11 +352,14 @@ test("a package with no size yet is still the store's chosen package", () => {
   i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs" });
   assert.equal(storeOrderUnit(i, "Rio Bravo"), "cs", "the choice is stored");
   assert.equal(hasStoreOrderUnit(i, "Rio Bravo"), true);
-  // ...and until it has a size, nothing can be ordered in it.
-  assert.equal(convertsForStore(i, "Rio Bravo"), false);
-  assert.equal(orderUnitLabel(i, "Rio Bravo"), "ea");
-  i = setStoreUnits(i, "Rio Bravo", { countPerOrderUnit: 30 });
+  // The package shows on the tag right away...
   assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs");
+  // ...but until it has a size, nothing can be converted into it.
+  assert.equal(convertsForStore(i, "Rio Bravo"), false);
+  assert.equal(needToOrderUnit(i, "Rio Bravo"), "ea");
+  i = setStoreUnits(i, "Rio Bravo", { countPerOrderUnit: 30 });
+  assert.equal(convertsForStore(i, "Rio Bravo"), true);
+  assert.equal(needToOrderUnit(i, "Rio Bravo"), "cs");
 });
 
 test("a store owning both facts reads neither from the item", () => {
@@ -354,4 +367,40 @@ test("a store owning both facts reads neither from the item", () => {
   i = setStoreUnits(i, "Rio Bravito", { unit: "lbs", orderUnit: "bx", countPerOrderUnit: 25 });
   assert.equal(unitSummary(i, "Rio Bravito"), "Counts lbs · orders bx (25 lbs)");
   assert.equal(unitSummary(i, "Scott's"), "Counts ea · orders bg (6 ea)");
+});
+
+// ── A package with no size is still a package ───────────────────────────
+//
+// Rio Bravo buys green bell peppers by the case. A case is sold by weight
+// and has no reliable count, so there may never be a "how many ea per cs"
+// answer -- and Quick Order does not need one, because the quantity there is
+// typed by hand. It needs the word.
+test("Quick Order shows the package even before anyone sizes it", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs" });
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs");
+  assert.equal(orderUnitLabel(i, "Rio Bravito"), "bg", "and the others are untouched");
+});
+
+// The one mistake in here that reaches a supplier: a number counted in each,
+// printed as cases. These two must never be the same function.
+test("a computed shortage is never labelled as a package it was not converted to", () => {
+  let i = greenPeppers();
+  i = setStoreUnits(i, "Rio Bravo", { orderUnit: "cs" });
+  const short = needToOrder(60, 30, 5, i, "Rio Bravo");
+  assert.equal(short, 55, "55 peppers, not 55 cases");
+  assert.equal(needToOrderUnit(i, "Rio Bravo"), "ea");
+  assert.notEqual(needToOrderUnit(i, "Rio Bravo"), orderUnitLabel(i, "Rio Bravo"));
+  // Once the size is known the two agree again.
+  i = setStoreUnits(i, "Rio Bravo", { countPerOrderUnit: 30 });
+  assert.equal(needToOrder(60, 30, 5, i, "Rio Bravo"), 2);
+  assert.equal(needToOrderUnit(i, "Rio Bravo"), "cs");
+  assert.equal(orderUnitLabel(i, "Rio Bravo"), "cs");
+});
+
+test("an item that names a package without sizing it still shows the package", () => {
+  // Bacon: counted in flats, bought by the case, no count ever recorded.
+  const bacon = { unit: "flat", orderUnit: "cs", storeInfo: { "Rio Bravo": { par: 4, reorder: 2 } } };
+  assert.equal(orderUnitLabel(bacon, "Rio Bravo"), "cs");
+  assert.equal(needToOrderUnit(bacon, "Rio Bravo"), "flat");
 });

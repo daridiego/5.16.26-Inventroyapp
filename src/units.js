@@ -160,9 +160,27 @@ export function countUnitLabel(item, store) {
   return storeUnit(item, store);
 }
 
-// The label on an ordered number. This is the one the order guide, the
-// purchase order and Quick Order print beside the quantity.
+// The package this store buys in, whether or not anybody has said how much
+// fits in one. "Rio Bravo buys these by the case" is a true and useful fact
+// on its own: a case of bell peppers is sold by weight and has no reliable
+// count, and making the size compulsory would mean inventing a number just
+// to get the right word on a screen.
+//
+// This is what Quick Order prints, because a quantity there is typed by
+// hand -- tap 1 for one case -- and nothing is converted.
 export function orderUnitLabel(item, store) {
+  return storeOrderUnit(item, store) || storeUnit(item, store);
+}
+
+// The unit a COMPUTED quantity is actually in, which is a different question.
+//
+// needToOrder subtracts a count from a par, both in counting units, and can
+// only turn that into packages when it knows how many fit in one. Without
+// the size it returns counting units, so it must be labelled in counting
+// units: printing "55 cs" over a number that means 55 peppers is the one
+// mistake here that reaches a supplier. Anywhere a number from needToOrder
+// is shown, this is its label -- never orderUnitLabel.
+export function needToOrderUnit(item, store) {
   return convertsForStore(item, store) ? storeOrderUnit(item, store) : storeUnit(item, store);
 }
 
